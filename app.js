@@ -280,38 +280,60 @@ html.au-lightbox{overflow:hidden}
     }
   }
 
-  // The brief stays in the visitor's tab until they explicitly download it.
-  for (const form of all(document, 'form[data-brief-form]')) {
-    const status = form.querySelector('[data-form-status]'), button = form.querySelector('[type=submit]');
-    let objectURL = null;
-    const release = () => { if (objectURL) URL.revokeObjectURL(objectURL); objectURL = null; };
-    function clear() { release(); status?.replaceChildren(); }
-    function resetValidity(event) { if (event.target.setCustomValidity) event.target.setCustomValidity(''); clear(); }
-    form.addEventListener('input', resetValidity); form.addEventListener('change', resetValidity);
-    if (button) button.disabled = false;
-    window.addEventListener('pagehide', clear);
+  // Private to this page: no endpoint, downloads, browser storage or contact echo.
+  for (const panel of all(document, '[data-inquiry-panel]')) {
+    const form = panel.querySelector('[data-inquiry-form]');
+    const fields = form.querySelector('.inquiry-fields');
+    const name = form.querySelector('#inquiry-name'), contact = form.querySelector('#inquiry-contact');
+    const methodLabel = form.querySelector('[data-contact-label]');
+    const receipt = panel.querySelector('[data-inquiry-ready]');
+    const methods = {
+      phone: {title:'Звонок', label:'Номер телефона', placeholder:'Номер с кодом страны'},
+      telegram: {title:'Telegram', label:'Имя пользователя в Telegram', placeholder:'@username'},
+      whatsapp: {title:'WhatsApp', label:'Номер в WhatsApp', placeholder:'Номер с кодом страны'}
+    };
+    const currentMethod = () => form.querySelector('[name="reply-method"]:checked').value;
+    const showError = (input, message) => {
+      input.setCustomValidity(message);
+      if (message) input.setAttribute('aria-invalid','true'); else input.removeAttribute('aria-invalid');
+      document.getElementById(input.getAttribute('aria-describedby')).textContent = message;
+    };
+    function syncMethod(clearContact = false) {
+      const key = currentMethod(), method = methods[key], tg = key === 'telegram';
+      if (clearContact && contact.type !== (tg ? 'text' : 'tel')) contact.value = '';
+      contact.type = tg ? 'text' : 'tel'; contact.inputMode = tg ? 'text' : 'tel';
+      contact.spellcheck = false; contact.autocapitalize = 'none';
+      contact.maxLength = tg ? 33 : 35;
+      methodLabel.textContent = method.label; contact.placeholder = method.placeholder; showError(contact,'');
+    }
+    function startOver(focus = false) {
+      form.reset(); showError(name,''); syncMethod();
+      receipt.hidden = true; form.hidden = false;
+      panel.querySelector('[data-ready-channel]').textContent = '';
+      panel.querySelector('[data-ready-type]').textContent = '';
+      if (focus) name.focus();
+    }
+    form.addEventListener('change', e => { if (e.target.name === 'reply-method') syncMethod(true); });
+    for (const input of [name, contact]) input.addEventListener('input', () => showError(input,''));
     form.addEventListener('submit', event => {
       event.preventDefault();
-      for (const field of all(form, 'input[required]:not([type=checkbox]):not([type=radio]), textarea[required]')) {
-        if (field.value && !field.value.trim()) { field.setCustomValidity('Заполните это поле.'); break; }
-      }
-      if (!form.reportValidity()) return;
-      clear();
-      const now = new Date(), date = new Intl.DateTimeFormat('ru-RU', {year:'numeric', month:'long', day:'numeric'}).format(now);
-      const lines = ['AUREL', 'Бриф на интерьерный проект', date, ''];
-      const labels = { name:'Как к вам обращаться', contact:'Контакт для связи', projectType:'Тип проекта', message:'О проекте' };
-      for (const [key, val] of new FormData(form).entries()) {
-        if (!(key in labels) || typeof val !== 'string' || !val.trim()) continue;
-        const control = form.elements.namedItem(key), text = control instanceof HTMLSelectElement ? control.selectedOptions[0]?.textContent.trim() || val : val.trim();
-        lines.push(labels[key] + ': ' + text, '');
-      }
-      const file = new Blob(['\uFEFF', lines.join('\r\n')], {type:'text/plain;charset=utf-8'});
-      objectURL = URL.createObjectURL(file);
-      const link = document.createElement('a'); link.href = objectURL; link.download = 'AUREL-brief-' + now.getFullYear() + '-' + number(now.getMonth()+1) + '-' + number(now.getDate()) + '.txt';
-      link.textContent = 'Скачать ещё раз';
-      if (status) status.replaceChildren('Бриф подготовлен. Данные не отправлялись. ', link);
-      else { link.hidden = true; form.append(link); }
-      link.click(); if (!status) link.remove();
+      const key = currentMethod(), v = contact.value.trim();
+      const validContact = key === 'telegram' ? /^@?[A-Za-z][A-Za-z0-9_]{3,31}$/.test(v)
+        : /^\+?[\d ()-]+$/.test(v) && /^\d{7,15}$/.test(v.replace(/\D/g,''));
+      showError(name, name.value.trim() ? '' : 'Введите имя.');
+      showError(contact, validContact ? '' : key === 'telegram'
+        ? 'Укажите имя пользователя, например @username.'
+        : 'Введите номер телефона: от 7 до 15 цифр.');
+      if (!form.checkValidity()) { (name.validity.valid ? contact : name).focus(); return; }
+      // Only these non-identifying display choices survive completion.
+      panel.querySelector('[data-ready-channel]').textContent = methods[key].title;
+      panel.querySelector('[data-ready-type]').textContent = form.querySelector('#inquiry-type').value;
+      form.reset(); form.hidden = true; receipt.hidden = false;
+      receipt.querySelector('[data-ready-title]').focus();
     });
+    panel.querySelector('[data-inquiry-new]').addEventListener('click', () => startOver(true));
+    window.addEventListener('pagehide', () => startOver());
+    window.addEventListener('pageshow', event => { if (event.persisted) startOver(); });
+    form.noValidate = true; fields.disabled = false; syncMethod();
   }
 })();
